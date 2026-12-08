@@ -63,6 +63,7 @@ document.querySelectorAll('[data-open-dialog]').forEach(button=>button.addEventL
 
 const form=document.querySelector('#project-form');
 if(form){
+  const tf=form.querySelector('input[name="t"]');if(tf)tf.value=Date.now();
   form.addEventListener('submit',e=>{
     const status=document.querySelector('#form-status');status.textContent='';
     const file=form.elements.photo.files[0];

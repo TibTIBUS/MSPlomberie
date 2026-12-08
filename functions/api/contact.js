@@ -64,6 +64,10 @@ function buildHtml({ prestation, name, commune, email, telephone, message, photo
 </body></html>`;
 }
 
+// Anti-spam (8/12/2026) : domaines jetables et liens dans le message.
+const DISPOSABLE = /@([a-z0-9-]+\.)*(lemail\.my\.id|mailinator\.com|yopmail\.[a-z]+|guerrillamail\.[a-z]+|sharklasers\.com|tempmail\.[a-z]+|temp-mail\.[a-z]+|10minutemail\.[a-z]+|trashmail\.[a-z]+|getnada\.com|dispostable\.com|maildrop\.cc|[a-z0-9-]+\.my\.id)$/i;
+const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(online|xyz|top|click|site|shop|buzz|my\.id|ru|cn)\b)/i;
+
 const buckets = new Map();
 function rateLimited(ip) {
   const now = Date.now();
@@ -86,6 +90,10 @@ export async function onRequestPost(context) {
     const form = await request.formData();
     // Honeypot : un bot qui remplit bot-field croit reussir, rien n'est envoye.
     if (String(form.get('bot-field') || '').trim() !== '') return redirect('/merci');
+
+    // Delai minimum : champ 't' (heure d'affichage de la page). Present et < 3 s = robot.
+    const tt = Number(form.get('t'));
+    if (Number.isFinite(tt) && tt > 0 && Date.now() - tt < 3000) return redirect('/merci');
 
     const d = {};
     for (const [k, v] of form.entries()) { if (typeof v === 'string') d[k] = v; }
@@ -121,9 +129,13 @@ export async function onRequestPost(context) {
     // Convention interne stricte : message commencant par [TEST-MSP] = essai,
     // jamais chez l'artisan. Marqueur improbable pour un vrai visiteur.
     const isTest = /^\s*\[TEST-MSP\]/i.test(message);
-    const toVar = isTest ? (env.NOTIFY_TO_TEST || 'contact@localiapro.fr')
+    // Suspect (lien dans le message ou e-mail jetable) : jamais chez l'artisan,
+    // le message part chez Thibaut seul, marque [SPAM?], pour ne perdre aucune vraie demande.
+    const isSpam = !isTest && (LINK.test(message) || LINK.test(name) || DISPOSABLE.test(email));
+    const quarantine = isTest || isSpam;
+    const toVar = quarantine ? (env.NOTIFY_TO_TEST || 'contact@localiapro.fr')
                          : (env.NOTIFY_TO_PROD || 'msplomberie50@hotmail.com');
-    const ccVar = isTest ? '' : (env.NOTIFY_CC_PROD || 'contact@thibautmarie-web.fr');
+    const ccVar = quarantine ? '' : (env.NOTIFY_CC_PROD || 'contact@thibautmarie-web.fr');
     const to = toVar.split(',').map(s => s.trim()).filter(Boolean);
     const cc = ccVar.split(',').map(s => s.trim()).filter(Boolean);
     const submissionId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
@@ -135,7 +147,7 @@ export async function onRequestPost(context) {
         from, to, ...(cc.length ? { cc } : {}),
         ...(email ? { reply_to: email } : {}),
         ...(attachments ? { attachments } : {}),
-        subject: `${isTest ? 'TEST - ' : ''}Nouvelle demande - ${prestation} - ${commune} - ${name}`,
+        subject: `${isTest ? 'TEST - ' : ''}${isSpam ? '[SPAM?] ' : ''}Nouvelle demande - ${prestation} - ${commune} - ${name}`,
         html: buildHtml({ prestation, name, commune, email, telephone, message, photoAttached, dateFr, submissionId, isTest }),
       }),
     });
